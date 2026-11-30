@@ -254,8 +254,14 @@ export async function fetchAndApplyMetadata(
         result = identifiedDetails ? direct : null
         rule = 'explicit provider ID'
       } else {
-        const useFeature = item.type === 'folder' && typeHint !== 'tv' && isGenericMediaTitle(parsed.title)
-        const query = useFeature ? titleFromFeatureFiles(item.id) : parsed
+        // A folder named only by title (e.g. "Spider-Man") is ambiguous; a single
+        // consistent feature inside it supplies the movie type and year.
+        const generic = isGenericMediaTitle(parsed.title)
+        const feature = item.type === 'folder' && typeHint !== 'tv' && (generic || !parsed.year)
+          ? titleFromFeatureFiles(item.id) : undefined
+        const useFeature = generic ? item.type === 'folder' && typeHint !== 'tv'
+          : !!feature?.year && comparableTitle(feature.title) === comparableTitle(parsed.title)
+        const query = useFeature ? feature : parsed
         const queryType = useFeature ? 'movie' : typeHint
         const year = options.year ?? query?.year
         const alternate = year === undefined ? query?.alternate : undefined

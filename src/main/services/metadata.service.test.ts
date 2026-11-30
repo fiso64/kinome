@@ -450,7 +450,10 @@ describe('automatic title identification', () => {
     ['Release', ['The.Thing.1982.1080p.BluRay.mkv', 'The.Thing.2011.2160p.BluRay.mkv'], []],
     ['Release', ['The.Thing.1982.1080p.BluRay.mkv', 'Alien (1979).mkv'], []],
     ['Release', ['Sample.1080p.mkv', 'Dark.S01E03.mkv'], []],
-    ['Organized Feature (1993)', ['Alien (1979).mkv'], [['Organized Feature', 'multi', 1993, undefined]]]
+    ['Organized Feature (1993)', ['Alien (1979).mkv'], [['Organized Feature', 'multi', 1993, undefined]]],
+    ['Spider-Man', ['Spider-Man.2002.1080p.BluRay-Remux.AC3.h264.Rus.Eng.mkv'], [['Spider-Man', 'movie', 2002, undefined]]],
+    ['Spider-Man', ['Spider-Man.S01E01.mkv'], [['Spider-Man', 'multi', undefined, undefined]]],
+    ['Spider-Man', ['Alien (1979).mkv'], [['Spider-Man', 'multi', undefined, undefined]]]
   ] as [string, string[], unknown[][]][])('uses the containing folder and only falls back to consistent features (%s / %j)', async (name, files, expected) => {
     ctx.seedItems([
       { id: 'folder', type: 'folder', name },
