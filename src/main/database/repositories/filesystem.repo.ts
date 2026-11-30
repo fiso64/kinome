@@ -3,7 +3,7 @@
  * Owns durable media_items and physical media_locations rows for scanned files and folders.
  */
 import { EFFECTIVE_METADATA } from '../item-metadata.sql'
-import { ITEM_READ_MODEL, withAccountLocations } from '../media-read-model.sql'
+import { FLAG_UNRETAINED_MISSING_ITEMS_SQL, ITEM_READ_MODEL, withAccountLocations } from '../media-read-model.sql'
 import path from 'path'
 import crypto from 'crypto'
 import { getDb, runTransaction } from '../client'
@@ -543,6 +543,22 @@ export function markLocationAsMissing(locationId: string): void {
             markAsMissing(row.item_id)
         }
     })
+}
+
+/** Hides missing items without user edits until they reappear or expire. */
+export function flagUnretainedMissingItems(): number {
+    return getDb().query(FLAG_UNRETAINED_MISSING_ITEMS_SQL).run().changes
+}
+
+/** Removes hidden missing items whose every location has been gone since before the cutoff. */
+export function purgeExpiredMissingItems(missingBefore: number): number {
+    return getDb().query(`
+        DELETE FROM media_items
+        WHERE logical_missing = 2 AND NOT EXISTS (
+            SELECT 1 FROM media_locations l
+            WHERE l.item_id = media_items.id AND (l.is_present = 1 OR l.missing_since >= ?)
+        )
+    `).run(missingBefore).changes
 }
 
 /**

@@ -116,7 +116,7 @@ FROM (
       relative_path COLLATE NOCASE,
       id
     LIMIT 1
-  ) AS selected_location_id FROM media_items item
+  ) AS selected_location_id FROM media_items item WHERE item.logical_missing != 2
 ) mi
 LEFT JOIN media_locations sl ON sl.id = mi.selected_location_id
 `
@@ -134,3 +134,26 @@ export function withAccountLocations(query: string, accountParameter: string, ex
   return `WITH location_account AS (SELECT ${accountParameter} AS id),
     ${ITEM_READ_MODEL} AS NOT MATERIALIZED (${selectMediaItems({ account })})${extraCte ? `, ${extraCte}` : ''} ${query}`
 }
+
+/**
+ * Missing items nobody customized are hidden right away and removed after a
+ * grace period. An item is kept and shown as missing while it or a descendant
+ * carries user-authored state: locked fields other than the identity a match
+ * locks, shared tags, or personal tags. Watched state alone does not keep it.
+ */
+export const FLAG_UNRETAINED_MISSING_ITEMS_SQL = `
+WITH RECURSIVE retained(id) AS (
+  SELECT m.item_id FROM media_item_metadata m
+  WHERE json_valid(m.locked_fields_json) AND EXISTS (
+    SELECT 1 FROM json_each(m.locked_fields_json)
+    WHERE value NOT IN ('tmdbId', 'mediaType', 'seasonNumber', 'episodeNumber')
+  )
+  UNION SELECT item_id FROM item_tags
+  UNION SELECT item_id FROM account_item_tags
+  UNION SELECT item.parent_item_id FROM media_items item JOIN retained ON item.id = retained.id
+  WHERE item.parent_item_id IS NOT NULL
+)
+UPDATE media_items SET logical_missing = 2
+WHERE logical_missing = 1 AND is_virtual = 0
+  AND id NOT IN (SELECT id FROM retained)
+`

@@ -170,7 +170,7 @@ describe('COALESCE suppression guard (Phase 1 bulk insert)', () => {
 })
 
 // =================================================================
-// Missing locations are retained until explicit deletion.
+// Missing locations are retained; unedited ones only for a grace period.
 // =================================================================
 
 describe('Conditional Cleanup (Phase 1 missing items)', () => {
@@ -196,7 +196,7 @@ describe('Conditional Cleanup (Phase 1 missing items)', () => {
         expect(JSON.parse(meta.locked_fields_json)).toContain('title')
     })
 
-    it('retains an unlocked missing item and its watched state until explicit deletion', () => {
+    it('keeps an unedited missing item and its watched state, hidden, during the grace period', () => {
         insertItem({ id: 'unlocked1', type: 'file' })
         const entityId = 'entity-unlocked1'
         db.prepare(`INSERT INTO media_entities (id, locked_fields_json) VALUES (?, ?)`).run(entityId, '[]')
@@ -208,7 +208,7 @@ describe('Conditional Cleanup (Phase 1 missing items)', () => {
             .toEqual({ is_present: 1 })
         cleanupMissingForSource('source-1', '.', new Set(), true)
         expect(db.query('SELECT logical_missing FROM media_items WHERE id = ?').get('unlocked1'))
-            .toEqual({ logical_missing: 1 })
+            .toEqual({ logical_missing: 2 })
         expect(db.query('SELECT watched FROM user_state WHERE item_id = ?').get('unlocked1'))
             .toEqual({ watched: 1 })
         deleteItem('unlocked1')

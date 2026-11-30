@@ -274,7 +274,7 @@ function search(query: SearchQuery, inputTags: SearchTag[], limit: number, userI
     const sortKeys = order.map((_expression, index) => `sort_${index}`).join(', ')
     // Selective text queries can check their own credits. Broad queries start from matching people.
     const narrowText = !!query.ftsMatch && tags.some(({ field }) => field === 'person') && hasFewTextMatches(query.ftsMatch)
-    let where = `WHERE i.is_hidden = 0 ${query.where ?? ''}`
+    let where = `WHERE i.is_hidden = 0 AND i.logical_missing != 2 ${query.where ?? ''}`
     where = appendTagFilters(where, params, tags, narrowText)
     where = appendVisibilityFilter(where, params, userId)
 

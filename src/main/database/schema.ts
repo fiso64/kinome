@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS media_items (
     owner_id TEXT,
 
     is_hidden INTEGER NOT NULL DEFAULT 0,
+    -- 0 present, 1 missing and kept, 2 missing without user edits: hidden until it reappears or expires.
     logical_missing INTEGER NOT NULL DEFAULT 0,
     preferred_location_id TEXT,
 
@@ -54,6 +55,7 @@ CREATE INDEX IF NOT EXISTS idx_media_items_is_virtual ON media_items(is_virtual)
 CREATE INDEX IF NOT EXISTS idx_media_items_virtual_type ON media_items(virtual_type);
 CREATE INDEX IF NOT EXISTS idx_media_items_physical_kind ON media_items(physical_kind);
 CREATE INDEX IF NOT EXISTS idx_media_items_media_kind ON media_items(media_kind);
+CREATE INDEX IF NOT EXISTS idx_media_items_pending_removal ON media_items(id) WHERE logical_missing = 2;
 ${SEARCH_DOCUMENT_INDEX_SQL};
 
 -- Physical filesystem occurrences for a logical media item.

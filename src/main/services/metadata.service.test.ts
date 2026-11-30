@@ -444,6 +444,22 @@ describe('automatic title identification', () => {
     expect(calls).toEqual([['The Thing', 'movie', 1982, undefined], ['The Thing', 'multi', 1982, undefined]])
   })
 
+  it('resolves an untyped folder ID to the type whose record agrees with the folder name', async () => {
+    ctx.seedItems([
+      { id: 'movie', type: 'folder', name: 'Spider-Man (2002) [tmdbid-557]' },
+      { id: 'unclear', type: 'folder', name: 'The Thing [tmdbid-82]' }
+    ])
+    const { provider, calls } = providerFixture()
+    const fixtureDetails = provider.details
+    provider.details = async (match) => match.id === 557
+      ? match.type === 'movie' ? { ...(await fixtureDetails(match))!, title: 'Spider-Man', year: 2002 } : null
+      : fixtureDetails(match)
+    for (const id of ['movie', 'unclear']) await fetchAndApplyMetadata(getItemById(id)!, { provider })
+    expect(getItemById('movie')).toMatchObject({ tmdbId: 557, mediaType: 'movie' })
+    // Both types agree with "The Thing", so the ID cannot pick one and the title search decides.
+    expect(calls).toEqual([['The Thing', 'multi', undefined, undefined]])
+  })
+
   it.each([
     ['Release', ['The.Thing.1982.1080p.BluRay.mkv', 'Sample.1080p.mkv', 'The Thing-trailer.mkv'], [['The Thing', 'movie', 1982, undefined]]],
     ['Release', ['The.Thing.1982.1080p.BluRay.mkv', 'The.Thing.1982.2160p.BluRay.mkv'], [['The Thing', 'movie', 1982, undefined]]],

@@ -245,12 +245,27 @@ export async function fetchAndApplyMetadata(
       // for loose features and avoid guessing an ID namespace for loose episodes.
       const episode = explicitId && !knownType && item.type === 'file' ? parseEpisodeName(item.name) : null
       const hasEpisodeCoordinates = episode?.kind === 'episode' || episode?.kind === 'range' || episode?.kind === 'date'
-      const direct = explicitId && typeHint !== 'multi' && !hasEpisodeCoordinates
+      let direct = explicitId && typeHint !== 'multi' && !hasEpisodeCoordinates
         ? { id: Number(explicitId), type: typeHint } : undefined
+      if (explicitId && typeHint === 'multi') {
+        // The ID alone does not say movie or show. Take the one type whose
+        // record agrees with the folder's title or year.
+        const id = Number(explicitId)
+        const records = await Promise.all((['movie', 'tv'] as const).map(async (type) =>
+          ({ type, details: await provider.details({ id, type }) })))
+        const agreeing = records.filter(({ details }) => details && (
+          (parsed.year !== undefined && details.year === parsed.year) ||
+          [details.title, details.originalTitle].some((title) => title && parsed.title &&
+            comparableTitle(title) === comparableTitle(parsed.title))))
+        if (agreeing.length === 1) {
+          direct = { id, type: agreeing[0].type }
+          identifiedDetails = agreeing[0].details ?? undefined
+        }
+      }
       let result: ProviderMatch | null
       let rule
       if (direct) {
-        identifiedDetails = await provider.details(direct) ?? undefined
+        identifiedDetails ??= await provider.details(direct) ?? undefined
         result = identifiedDetails ? direct : null
         rule = 'explicit provider ID'
       } else {

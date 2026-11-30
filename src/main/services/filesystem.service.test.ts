@@ -25,6 +25,7 @@ import { PREDEFINED_VTAGS } from './predefined-vtags'
 import { cleanupMissingForSource, scanDirectory } from './filesystem.service'
 import { getChildren as getViewChildren } from './navigation.service'
 import { syncTvShowStructure } from './tv-show.service'
+import { upsertMetadata } from '../database/repositories/metadata.repo'
 
 const TEST_SOURCE = { id: 'test-source-uuid', path: '/media/library', isRelative: false }
 
@@ -404,6 +405,46 @@ describe('multi-source', () => {
       WHERE source_id = ? AND relative_path = 'movie.mkv'
     `).get(SOURCE_A.id) as { is_present: number } | undefined
     expect(location?.is_present).toBe(1)
+  })
+
+  it('hides missing items without user edits, revives them, and removes them after the grace period', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'kinome-missing-'))
+    const source = { ...SOURCE_A, path: tmp }
+    try {
+      for (const folder of ['Matched', 'Edited']) {
+        await fs.mkdir(path.join(tmp, folder))
+        await fs.writeFile(path.join(tmp, folder, 'movie.mkv'), folder)
+      }
+      await scanDirectory(source, tmp)
+      const matched = itemIdForLocation(SOURCE_A.id, 'Matched')!
+      const edited = itemIdForLocation(SOURCE_A.id, 'Edited')!
+      const editedFile = itemIdForLocation(SOURCE_A.id, 'Edited/movie.mkv')!
+      // A manual match alone does not keep an item; an edit below a folder keeps the folder.
+      upsertMetadata(matched, { tmdbId: 557, mediaType: 'movie', lockedFields: ['tmdbId', 'mediaType'] })
+      upsertMetadata(editedFile, { title: 'Custom', lockedFields: ['title'] })
+
+      const moved = path.join(os.tmpdir(), `kinome-missing-moved-${path.basename(tmp)}`)
+      await fs.rename(path.join(tmp, 'Matched'), moved)
+      await fs.rm(path.join(tmp, 'Edited'), { recursive: true })
+      await scanDirectory(source, tmp)
+      expect(repositoryService.getItemById(matched)).toBeNull()
+      expect(repositoryService.getItemById(edited)?.isMissing).toBe(true)
+      expect(repositoryService.getItemById(editedFile)?.isMissing).toBe(true)
+
+      await fs.rename(moved, path.join(tmp, 'Matched'))
+      await scanDirectory(source, tmp)
+      expect(repositoryService.getItemById(matched)).toMatchObject({ isMissing: false, tmdbId: 557 })
+
+      await fs.rm(path.join(tmp, 'Matched'), { recursive: true })
+      await scanDirectory(source, tmp)
+      ctx.db.prepare('UPDATE media_locations SET missing_since = 0 WHERE is_present = 0').run()
+      await scanDirectory(source, tmp)
+      const remaining = ctx.db.prepare('SELECT id FROM media_items WHERE id IN (?, ?, ?)')
+        .all(matched, edited, editedFile).map((row: any) => row.id)
+      expect(remaining.sort()).toEqual([edited, editedFile].sort())
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true })
+    }
   })
 
   it('preserves episode metadata and watched state when a flat TV show is reorganized into season folders', async () => {

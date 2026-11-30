@@ -309,14 +309,24 @@ export function cleanupMissingForSource(sourceId: string, pathPrefix: string, fo
   log(
     `[Phase 1] Reconciliation: Checking ${missingItems.length} missing items for cleanup in scope: "${scopePath}"`
   )
-  runTransaction(() => {
+  const { hidden, purged } = runTransaction(() => {
     for (const item of missingItems) {
       log(`[Phase 1] Marking location missing: ${item.path}`)
       itemsRepo.markLocationAsMissing(item.locationId)
     }
+    return {
+      hidden: missingItems.length > 0 ? itemsRepo.flagUnretainedMissingItems() : 0,
+      purged: itemsRepo.purgeExpiredMissingItems(Date.now() - MISSING_ITEM_GRACE_MS)
+    }
   })
-  if (missingItems.length > 0) markDirty()
+  if (hidden || purged) {
+    log(`[Phase 1] Missing items without user edits: ${hidden} hidden, ${purged} removed after the grace period.`)
+  }
+  if (missingItems.length > 0 || purged > 0) markDirty()
 }
+
+/** Long enough for storage moves and renames to reappear in a later scan. */
+const MISSING_ITEM_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 
 export async function scanDirectory(
   source: MediaSource,
