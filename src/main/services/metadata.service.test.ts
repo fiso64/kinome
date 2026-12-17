@@ -71,6 +71,8 @@ it('shares provider facts while materializing and clearing metadata per item', a
     }),
     credits: async () => ({ cast: [{ id: 23, name: 'Example Actor', profile_path: null }], crew: [] }),
     episodes: async () => null,
+    episodeOrderings: async () => [],
+    episodeOrdering: async () => null,
   }
   for (const id of ['edition-1', 'edition-2']) {
     await fetchAndApplyMetadata(getItemById(id)!, { provider })
@@ -404,6 +406,8 @@ describe('automatic title identification', () => {
       },
       async credits() { return null },
       async episodes() { return null },
+      async episodeOrderings() { return [] },
+      async episodeOrdering() { return null },
     }
     return { provider, calls, details }
   }

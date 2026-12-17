@@ -102,6 +102,21 @@ export async function getSeasonDetails(
   return res.json()
 }
 
+/** Alternative episode orderings TMDB lists for a show. */
+export async function getEpisodeGroups(showId: number, apiKey: string): Promise<any[] | null> {
+  console.log(`[TMDB] getEpisodeGroups for show ${showId}`)
+  const res = await fetch(getUrl(`tv/${showId}/episode_groups`, apiKey))
+  if (!res.ok) return null
+  return ((await res.json()) as any).results ?? []
+}
+
+export async function getEpisodeGroup(groupId: string, apiKey: string): Promise<any | null> {
+  console.log(`[TMDB] getEpisodeGroup ${groupId}`)
+  const res = await fetch(getUrl(`tv/episode_group/${groupId}`, apiKey))
+  if (!res.ok) return null
+  return res.json()
+}
+
 /**
  * Fetch Credits (Aggregated for TV)
  */

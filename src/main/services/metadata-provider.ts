@@ -25,7 +25,14 @@ export interface MetadataProvider {
   details(match: ProviderMatch, options?: { includeArtwork?: boolean }): Promise<ProviderDetails | null>
   credits(match: ProviderMatch): Promise<NonNullable<LibraryItem['tmdbCredits']> | null>
   episodes(showId: number, season: number): Promise<TmdbEpisode[] | null>
+  /** The show's alternative episode orderings, production orderings first. */
+  episodeOrderings(showId: number): Promise<{ id: string; name: string }[] | null>
+  /** An ordering's seasons, each with its episodes numbered within it. */
+  episodeOrdering(id: string): Promise<Map<number, { name: string; episodes: TmdbEpisode[] }> | null>
 }
+
+/** TMDB's episode group type for the production order, usually the release seasons. */
+const PRODUCTION_ORDER = 6
 
 function artworkUrl(filePath: string | undefined, size: 'w500' | 'original'): string | undefined {
   return filePath ? `https://image.tmdb.org/t/p/${size}${filePath}` : undefined
@@ -150,6 +157,31 @@ export function createTmdbProvider(apiKey: string): MetadataProvider {
           episode_number, name, overview, still_path,
         })
       ) : null
+    },
+    async episodeOrderings(showId) {
+      const groups = await tmdb.getEpisodeGroups(showId, apiKey)
+      if (!groups) return null
+      return [...groups.filter(({ type }) => type === PRODUCTION_ORDER), ...groups.filter(({ type }) => type !== PRODUCTION_ORDER)]
+        .map(({ id, name }: { id: string; name: string }) => ({ id, name }))
+    },
+    async episodeOrdering(id) {
+      const details = await tmdb.getEpisodeGroup(id, apiKey)
+      if (!details) return null
+      type GroupEpisode = TmdbEpisode & { order: number; season_number: number }
+      const groups = [...(details.groups ?? [])].sort((a, b) => a.order - b.order) as
+        { name: string; episodes: GroupEpisode[] }[]
+      // A group of TMDB specials is season 0; the others are seasons 1, 2, ... in order.
+      const seasons = new Map<number, { name: string; episodes: TmdbEpisode[] }>()
+      let next = 1
+      for (const { name, episodes } of groups) {
+        const specials = episodes.length > 0 && episodes.every((episode) => episode.season_number === 0)
+        seasons.set(specials ? 0 : next++, {
+          name,
+          episodes: [...episodes].sort((a, b) => a.order - b.order).map(
+            ({ name, overview, still_path }, index) => ({ episode_number: index + 1, name, overview, still_path })),
+        })
+      }
+      return seasons
     },
   }
 }

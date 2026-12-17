@@ -407,6 +407,64 @@ describe('TV release structure', () => {
         }
     })
 
+    it('takes episode details from the TMDB ordering that holds a season the default order lacks', async () => {
+        ctx.seedEntities([{ id: 'e-show', tmdbId: 12, mediaType: 'tv' }, { id: 'e-plain', tmdbId: 13, mediaType: 'tv' }])
+        ctx.seedItems([
+            { id: 'show', type: 'folder', entityId: 'e-show', name: 'Show' },
+            { id: 's1', parentId: 'show', type: 'folder', name: 'Season 1' },
+            { id: 's1e1', parentId: 's1', name: 'Show.S01E01.mkv' },
+            { id: 's1e2', parentId: 's1', name: 'Show.S01E02.mkv' },
+            { id: 's2', parentId: 'show', type: 'folder', name: 'Season 2' },
+            { id: 's2e1', parentId: 's2', name: 'Show.S02E01.mkv' },
+            { id: 's0e1', parentId: 's1', name: 'Show.S00E01.mkv' },
+            { id: 'plain', type: 'folder', entityId: 'e-plain', name: 'Plain' },
+            { id: 'p1', parentId: 'plain', type: 'folder', name: 'Season 1' },
+            { id: 'p1e1', parentId: 'p1', name: 'Plain.S01E01.mkv' }
+        ])
+        for (const id of ['show', 'plain']) await syncTvShowStructure(getItemById(id) as MediaFolder)
+
+        // TMDB files the second season under the first; its episode groups split it again.
+        const episode = (season: number, n: number) =>
+            ({ season_number: season, episode_number: n, name: `Default S${season}E${n}`, overview: '', still_path: null })
+        const grouped = (name: string, seasons: number[][]) => ({
+            name, groups: seasons.map((numbers, order) => ({
+                name: `${name} ${order + 1}`, order: order + 1,
+                episodes: numbers.map((n, index) => ({ ...episode(1, n), name: `${name} E${n}`, order: index }))
+            }))
+        })
+        const groups = {
+            cours: grouped('Cours', [[1], [2, 3]]),
+            broadcast: grouped('Broadcast', [[1, 2], [3]]),
+            seasons: grouped('Seasons', [[1, 2], [3]])
+        }
+        const mocks = [
+            spyOn(retriever, 'getSeasonDetails').mockImplementation(async (_show, season) =>
+                ({ episodes: season === 0 ? [episode(0, 1)] : [1, 2, 3].map((n) => episode(1, n)) })),
+            spyOn(retriever, 'getEpisodeGroups').mockImplementation(async () => [
+                { id: 'cours', name: 'Cours', type: 7 }, { id: 'broadcast', name: 'Broadcast', type: 7 },
+                { id: 'seasons', name: 'Seasons', type: 6 }
+            ]),
+            spyOn(retriever, 'getEpisodeGroup').mockImplementation(async (id) => groups[id as keyof typeof groups]),
+            spyOn(console, 'log').mockImplementation(() => {})
+        ]
+        try {
+            const settings = { tmdbApiKey: 'fixture-key' } as Settings
+            for (const id of ['show', 'plain']) {
+                const show = getItemById(id) as MediaFolder
+                show.tmdbSeasons = [{ season_number: 0, name: 'Specials', episode_count: 1 },
+                    { season_number: 1, name: 'Season 1', episode_count: 3 }] as MediaFolder['tmdbSeasons']
+                await updateIfChangedAndBroadcast(await applyTvShowData(show, settings, '', { respectLocks: true }))
+            }
+            // The production ordering wins over another that also fits; specials keep the default episodes.
+            expect(['s1e1', 's1e2', 's2e1', 's0e1', 'p1e1'].map((id) => getItemById(id)?.title))
+                .toEqual(['Seasons E1', 'Seasons E2', 'Seasons E3', 'Default S0E1', 'Default S1E1'])
+            expect(getItemById('s2')?.title).toBe('Seasons 2')
+            expect(mocks[1]).toHaveBeenCalledTimes(1)
+        } finally {
+            for (const mock of mocks) mock.mockRestore()
+        }
+    })
+
     it('numbers dash-numbered files in a season folder up to the season size, when known', async () => {
         ctx.seedEntities([{ id: 'e-show', tmdbId: 12, mediaType: 'tv' }, { id: 'e-sized', tmdbId: 13, mediaType: 'tv' }])
         for (const show of ['show', 'sized']) {

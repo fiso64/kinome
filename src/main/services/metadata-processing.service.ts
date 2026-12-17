@@ -99,6 +99,51 @@ interface FileChangeRefresh {
 }
 
 /**
+ * TMDB sometimes files a later season under an earlier one, as with anime cours.
+ * When the library has a regular season TMDB's default order lacks, use the first
+ * alternative ordering (production orderings first) whose seasons hold every
+ * local season's episodes. Its seasons replace the default ones; seasons it lacks,
+ * such as specials, keep TMDB's default episodes.
+ */
+async function resolveEpisodeOrdering(
+  show: MediaFolder,
+  children: LibraryItem[],
+  provider: MetadataProvider
+): Promise<{ seasons: TmdbSeason[]; episodes: Map<number, TmdbEpisode[]> } | null> {
+  const defaults = new Map(show.tmdbSeasons!.map((season) => [season.season_number, season]))
+  const seasonFolders = children.filter((child) => child.type === 'folder' && child.mediaType === 'season' &&
+    typeof child.seasonNumber === 'number')
+  const localSeasons = new Set([...seasonFolders, ...children.filter((child) => child.mediaType === 'episode')]
+    .map((child) => child.seasonNumber).filter((season): season is number => typeof season === 'number' && season > 0))
+  if (![...localSeasons].some((season) => !defaults.has(season))) return null
+
+  // The largest episode number in each local regular season.
+  const sizes = new Map<number, number>()
+  const files = [...children, ...seasonFolders.flatMap((folder) => repositoryService.getChildren(folder.id))]
+  for (const file of files) {
+    if (file.type !== 'file' || file.isMissing || file.mediaType !== 'episode' || !file.seasonNumber) continue
+    sizes.set(file.seasonNumber, Math.max(sizes.get(file.seasonNumber) ?? 0, file.episodeNumber ?? 0))
+  }
+
+  for (const { id, name } of await provider.episodeOrderings(show.tmdbId!) ?? []) {
+    const ordering = await provider.episodeOrdering(id)
+    const fits = ordering && [...localSeasons].every((season) => {
+      const episodes = ordering.get(season)?.episodes
+      return !!episodes && episodes.length >= (sizes.get(season) ?? 0)
+    })
+    if (!ordering || !fits) continue
+    log(`Using TMDB episode ordering "${name}" (${id}) for "${show.name}".`)
+    const seasons = [...ordering].map(([number, season]): TmdbSeason => ({
+      ...(defaults.get(number) ?? { id: 0, overview: null, poster_path: null }),
+      season_number: number, name: season.name, episode_count: season.episodes.length,
+    }))
+    for (const season of defaults.values()) if (!ordering.has(season.season_number)) seasons.push(season)
+    return { seasons, episodes: new Map([...ordering].map(([number, season]) => [number, season.episodes])) }
+  }
+  return null
+}
+
+/**
  * Propagates TV show metadata down to its hierarchy (Seasons and Episodes).
  */
 export async function applyTvShowData(
@@ -113,15 +158,18 @@ export async function applyTvShowData(
   const children = repositoryService.getChildren(show.id, [...repositoryService.CORE_FIELDS, 'overview', 'lastRefreshedAt']).filter((child) => !child.isMissing)
   const refresh = options.fileChangeRefresh
   const revisions = refresh ? getFileChangeRevisions(children.map(({ id }) => id)) : new Map<string, string>()
-  const seasonsByNumber = new Map(show.tmdbSeasons.map((season) => [season.season_number, season]))
   const provider = options.provider ?? createTmdbProvider(settings.tmdbApiKey!)
   const tmdbId = show.tmdbId
+  const ordering = await resolveEpisodeOrdering(show, children, provider)
+  if (ordering) show.tmdbSeasons = ordering.seasons
+  const seasonsByNumber = new Map(show.tmdbSeasons.map((season) => [season.season_number, season]))
   const episodeRequests = new Map<number, Promise<TmdbEpisode[] | null>>()
 
   const getEpisodes = (number: number) => {
     const pending = episodeRequests.get(number)
     if (pending) return pending
-    const request = provider.episodes(tmdbId, number).catch((error) => {
+    const ordered = ordering?.episodes.get(number)
+    const request = (ordered ? Promise.resolve(ordered) : provider.episodes(tmdbId, number)).catch((error) => {
       console.error(`[Metadata Processing] Episode fetch failed for TMDB show ${tmdbId}, season ${number}`, error)
       return null
     })
