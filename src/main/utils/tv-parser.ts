@@ -316,7 +316,9 @@ export function determineEpisodeNumbers(
     const regularSeasonCount = context.seasonCounts
       ? context.seasonCounts.size - Number(context.seasonCounts.has(0)) : 0
     const verifiedSingleSeason = count != null && regularSeasonCount === 1 && inheritedSeason !== 0
-    const boundedPhysicalSeason = count != null && context.physicalSeason
+    // Inside a season folder, consistent numbers count within that season; a known
+    // season size only rules out larger, cross-season absolute numbers (checked below).
+    const boundedPhysicalSeason = !!context.physicalSeason
     const startsInSeasonOne = count != null && inheritedSeason === 1
 
     for (const { name, candidate: { episode, notation, prefix } } of numbered) {

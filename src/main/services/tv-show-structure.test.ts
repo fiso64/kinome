@@ -407,23 +407,25 @@ describe('TV release structure', () => {
         }
     })
 
-    it('numbers dash-numbered files in a season folder only when the season size is known', async () => {
-        ctx.seedEntities([{ id: 'e-show', tmdbId: 12, mediaType: 'tv' }])
-        ctx.seedItems([
-            { id: 'show', type: 'folder', entityId: 'e-show', name: 'Show' },
-            { id: 'films', parentId: 'show', type: 'folder', name: 'Films' },
-            ...[1, 2, 3].map((n) => ({ id: `film${n}`, parentId: 'films', name: `[Group] Some Film - 0${n} [1080p].mkv` }))
-        ])
-        upsertMetadata('films', { mediaType: 'season', seasonNumber: 2, lockedFields: ['mediaType', 'seasonNumber'] })
-        const numbers = () => [1, 2, 3].map((n) => (getItemById(`film${n}`) as MediaFile).episodeNumber ?? null)
+    it('numbers dash-numbered files in a season folder up to the season size, when known', async () => {
+        ctx.seedEntities([{ id: 'e-show', tmdbId: 12, mediaType: 'tv' }, { id: 'e-sized', tmdbId: 13, mediaType: 'tv' }])
+        for (const show of ['show', 'sized']) {
+            ctx.seedItems([
+                { id: show, type: 'folder', entityId: `e-${show}`, name: 'Show' },
+                { id: `${show}-films`, parentId: show, type: 'folder', name: 'Films' },
+                ...[1, 2, 3].map((n) => ({ id: `${show}-${n}`, parentId: `${show}-films`, name: `[Group] Some Film - 0${n} [1080p].mkv` }))
+            ])
+            upsertMetadata(`${show}-films`, { mediaType: 'season', seasonNumber: 2, lockedFields: ['mediaType', 'seasonNumber'] })
+        }
+        const numbers = (show: string) => [1, 2, 3].map((n) => (getItemById(`${show}-${n}`) as MediaFile).episodeNumber ?? null)
 
         await syncTvShowStructure(getItemById('show') as MediaFolder)
-        expect(numbers()).toEqual([null, null, null])
+        expect(numbers('show')).toEqual([1, 2, 3])
 
-        const show = getItemById('show') as MediaFolder
-        show.tmdbSeasons = [{ season_number: 2, episode_count: 3 }] as MediaFolder['tmdbSeasons']
-        await syncTvShowStructure(show)
-        expect(numbers()).toEqual([1, 2, 3])
+        const sized = getItemById('sized') as MediaFolder
+        sized.tmdbSeasons = [{ season_number: 2, episode_count: 2 }] as MediaFolder['tmdbSeasons']
+        await syncTvShowStructure(sized)
+        expect(numbers('sized')).toEqual([1, 2, null])
     })
 
     it('keeps a manually assigned specials folder and honors its locked season', async () => {
