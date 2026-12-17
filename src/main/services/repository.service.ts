@@ -242,6 +242,12 @@ export function getDiscoveryItemsForPhase2(itemIds?: string[]): EnrichmentItem[]
     AND e.tmdb_display_json IS NULL AND e.last_refreshed_at IS NOT NULL`
   const airDatePassed = `e.last_refreshed_at IS NOT NULL AND EXISTS (
     SELECT 1 FROM media_entities e WHERE e.id = i.entity_id AND ${metadataRepo.AIR_DATE_PASSED_SQL})`
+  // A season folder whose episodes were never fetched, for example after a failed request.
+  const unfetchedSeason = `e.media_type = 'tv' AND e.tmdb_id > 0
+    AND (f.process_tv_children IS NULL OR f.process_tv_children != 0) AND EXISTS (
+    SELECT 1 FROM ${ITEM_READ_MODEL} s JOIN ${EFFECTIVE_METADATA} sm ON sm.item_id = s.id
+    WHERE s.parent_id = i.id AND s.is_missing = 0 AND s.is_virtual = 0
+      AND sm.media_type = 'season' AND sm.last_refreshed_at IS NULL)`
   const rows = db
     .prepare(
       `
@@ -262,6 +268,7 @@ export function getDiscoveryItemsForPhase2(itemIds?: string[]): EnrichmentItem[]
         OR (e.file_change_revision IS NOT NULL AND e.tmdb_id > 0)
         ${itemIds ? '' : `OR (${needsTmdbBackfill})`}
         OR (${airDatePassed})
+        OR (${unfetchedSeason})
       )
       ${scope.sql}
   `

@@ -9,7 +9,7 @@ import { createServiceTestContext, type ServiceTestContext } from '../database/t
 import { upsertMetadata } from '../database/repositories/metadata.repo'
 import { syncTvShowStructure } from './tv-show.service'
 import { assignManualIdentity, clearItemMetadata } from './metadata.service'
-import { find, getItemById } from './repository.service'
+import { find, getDiscoveryItemsForPhase2, getItemById } from './repository.service'
 import { applyTvShowData } from './metadata-processing.service'
 import { updateIfChangedAndBroadcast } from './item-update.service'
 import { buildSortOrder } from './navigation.service'
@@ -408,7 +408,7 @@ describe('TV release structure', () => {
     })
 
     it('takes episode details from the TMDB ordering that holds a season the default order lacks', async () => {
-        ctx.seedEntities([{ id: 'e-show', tmdbId: 12, mediaType: 'tv' }, { id: 'e-plain', tmdbId: 13, mediaType: 'tv' }])
+        ctx.seedEntities(['show', 'plain', 'gap'].map((id, index) => ({ id: `e-${id}`, tmdbId: 12 + index, mediaType: 'tv' })))
         ctx.seedItems([
             { id: 'show', type: 'folder', entityId: 'e-show', name: 'Show' },
             { id: 's1', parentId: 'show', type: 'folder', name: 'Season 1' },
@@ -419,9 +419,15 @@ describe('TV release structure', () => {
             { id: 's0e1', parentId: 's1', name: 'Show.S00E01.mkv' },
             { id: 'plain', type: 'folder', entityId: 'e-plain', name: 'Plain' },
             { id: 'p1', parentId: 'plain', type: 'folder', name: 'Season 1' },
-            { id: 'p1e1', parentId: 'p1', name: 'Plain.S01E01.mkv' }
+            { id: 'p1e1', parentId: 'p1', name: 'Plain.S01E01.mkv' },
+            { id: 'gap', type: 'folder', entityId: 'e-gap', name: 'Gap' },
+            { id: 'g5', parentId: 'gap', type: 'folder', name: 'Season 5' },
+            { id: 'g5e1', parentId: 'g5', name: 'Gap.S05E01.mkv' }
         ])
-        for (const id of ['show', 'plain']) await syncTvShowStructure(getItemById(id) as MediaFolder)
+        const shows = ['show', 'plain', 'gap']
+        for (const id of shows) await syncTvShowStructure(getItemById(id) as MediaFolder)
+        const discovered = () => getDiscoveryItemsForPhase2(shows).map(({ item }) => item.id).sort()
+        expect(discovered()).toEqual(['gap', 'plain', 'show'])
 
         // TMDB files the second season under the first; its episode groups split it again.
         const episode = (season: number, n: number) =>
@@ -449,7 +455,7 @@ describe('TV release structure', () => {
         ]
         try {
             const settings = { tmdbApiKey: 'fixture-key' } as Settings
-            for (const id of ['show', 'plain']) {
+            for (const id of shows) {
                 const show = getItemById(id) as MediaFolder
                 show.tmdbSeasons = [{ season_number: 0, name: 'Specials', episode_count: 1 },
                     { season_number: 1, name: 'Season 1', episode_count: 3 }] as MediaFolder['tmdbSeasons']
@@ -459,7 +465,10 @@ describe('TV release structure', () => {
             expect(['s1e1', 's1e2', 's2e1', 's0e1', 'p1e1'].map((id) => getItemById(id)?.title))
                 .toEqual(['Seasons E1', 'Seasons E2', 'Seasons E3', 'Default S0E1', 'Default S1E1'])
             expect(getItemById('s2')?.title).toBe('Seasons 2')
-            expect(mocks[1]).toHaveBeenCalledTimes(1)
+            // Only shows with a season TMDB's default order lacks look for orderings. A season
+            // no ordering holds counts as attempted, so no show is fetched again on the next scan.
+            expect(mocks[1]).toHaveBeenCalledTimes(2)
+            expect(discovered()).toEqual([])
         } finally {
             for (const mock of mocks) mock.mockRestore()
         }

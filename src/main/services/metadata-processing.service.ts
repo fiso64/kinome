@@ -319,10 +319,13 @@ export async function fetchAndApplyEpisodeData(
   const seasonNumber = seasonFolder.seasonNumber
   if (seasonNumber == null) return []
 
-  // Guard: Does this season even exist in TMDB?
+  // Guard: Does this season even exist in TMDB? Mark it as attempted so the
+  // show is not refetched on every scan.
   if (tmdbSeasons && !tmdbSeasons.some((s) => s.season_number === seasonNumber)) {
     options.onFetch?.(true)
-    return []
+    if (seasonFolder.lastRefreshedAt) return []
+    seasonFolder.lastRefreshedAt = Date.now()
+    return [seasonFolder]
   }
 
   const modifiedItems: LibraryItem[] = []
