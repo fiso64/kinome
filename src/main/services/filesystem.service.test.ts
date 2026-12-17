@@ -447,6 +447,33 @@ describe('multi-source', () => {
     }
   })
 
+  it('gives a renamed unmatched title one fresh lookup and leaves matched titles and children alone', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'kinome-rename-'))
+    const source = { ...SOURCE_A, path: tmp }
+    try {
+      for (const folder of ['Sousou no Frieren', 'Matched']) {
+        await fs.mkdir(path.join(tmp, folder))
+        await fs.writeFile(path.join(tmp, folder, 'movie.mkv'), folder)
+      }
+      await scanDirectory(source, tmp)
+      const unmatched = itemIdForLocation(SOURCE_A.id, 'Sousou no Frieren')!
+      const child = itemIdForLocation(SOURCE_A.id, 'Sousou no Frieren/movie.mkv')!
+      const matched = itemIdForLocation(SOURCE_A.id, 'Matched')!
+      upsertMetadata(unmatched, { lastRefreshedAt: 100 })
+      upsertMetadata(child, { lastRefreshedAt: 100 })
+      upsertMetadata(matched, { tmdbId: 557, mediaType: 'movie', lastRefreshedAt: 100 })
+
+      await fs.rename(path.join(tmp, 'Sousou no Frieren'), path.join(tmp, 'Frieren'))
+      await fs.rename(path.join(tmp, 'Matched'), path.join(tmp, 'Matched Renamed'))
+      await scanDirectory(source, tmp)
+      expect(repositoryService.getItemById(unmatched)).toMatchObject({ name: 'Frieren', lastRefreshedAt: null })
+      expect(repositoryService.getItemById(child)?.lastRefreshedAt).toBe(100)
+      expect(repositoryService.getItemById(matched)).toMatchObject({ name: 'Matched Renamed', lastRefreshedAt: 100 })
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true })
+    }
+  })
+
   it('preserves episode metadata and watched state when a flat TV show is reorganized into season folders', async () => {
     const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'kinome-tv-reorg-'))
     const source = { id: 'tv-reorg-source', path: tmp, isRelative: false }

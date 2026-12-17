@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { Stats } from 'node:fs'
 import { runTransaction } from '../database/client'
 import * as locations from '../database/repositories/filesystem.repo'
+import { retryLookupForRenamed } from '../database/repositories/metadata.repo'
 import { parseEpisodeForReconciliation, parseSeasonForFilesystem } from '../utils/tv-parser'
 
 export interface DiscoveredLocation {
@@ -205,6 +206,8 @@ export function applyReconciliationPlan(
   diagnose: (message: string) => void,
 ): Set<string> {
   runTransaction(() => {
+    retryLookupForRenamed(plan.flatMap(({ entry, itemId, match }) =>
+      match && match.rule !== 'exact-location' ? [{ id: itemId, name: entry.name }] : []))
     for (const { entry, match } of plan) {
       if (match?.moveLocationId) {
         locations.moveLocationPath(match.moveLocationId, entry.relativePath)

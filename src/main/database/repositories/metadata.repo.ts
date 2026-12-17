@@ -92,6 +92,31 @@ export function markMetadataStaleForFiles(fileIds: string[]): string[] {
     return rows.map(({ item_id }) => item_id)
 }
 
+/**
+ * An unmatched title whose name changes gets one fresh lookup on the next
+ * enrichment pass; renaming is how an operator fixes a name that found nothing.
+ * Call before the new names are written.
+ */
+export function retryLookupForRenamed(items: { id: string; name: string }[]): void {
+    if (!items.length) return
+    const db = getDb()
+    const renamed = `
+        SELECT i.id, i.entity_id FROM json_each(?) r
+        JOIN media_items i ON i.id = json_extract(r.value, '$.id')
+        WHERE i.name IS NOT json_extract(r.value, '$.name')`
+    const unmatched = `last_refreshed_at IS NOT NULL AND COALESCE(tmdb_id, 0) <= 0
+        AND (media_type IS NULL OR media_type IN ('movie', 'tv'))`
+    const json = JSON.stringify(items)
+    runTransaction(() => {
+        db.query(`UPDATE media_item_metadata SET last_refreshed_at = NULL
+            WHERE ${unmatched} AND item_id IN (SELECT id FROM (${renamed}))`).run(json)
+        db.query(`UPDATE media_entities SET last_refreshed_at = NULL
+            WHERE ${unmatched} AND id IN (
+                SELECT entity_id FROM (${renamed})
+                WHERE id NOT IN (SELECT item_id FROM media_item_metadata))`).run(json)
+    })
+}
+
 export function getFileChangeRevisions(ids: string[]): Map<string, string> {
     if (!ids.length) return new Map()
     const rows = getDb().query(`

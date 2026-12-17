@@ -9,6 +9,7 @@ import crypto from 'crypto'
 import { getDb, runTransaction } from '../client'
 import { LIBRARY_ROOT_ID } from '@shared/types'
 import { resolveSelectedLocationForItem } from './media-location.repo'
+import { retryLookupForRenamed } from './metadata.repo'
 
 export { LIBRARY_ROOT_ID }
 
@@ -768,6 +769,7 @@ export function updateItemPathAndId(oldId: string, newRelativePath: string, sour
     const newName = path.basename(newRelativePath)
 
     runTransaction(() => {
+        retryLookupForRenamed([{ id: oldId, name: newName }])
         db.prepare(`
             UPDATE media_items
             SET name = ?,
