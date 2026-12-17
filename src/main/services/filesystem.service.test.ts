@@ -753,6 +753,31 @@ describe('shadowing', () => {
     expect(unnumbered?.mediaType).toBeUndefined()
   })
 
+  it.each(['none', 'higher'] as const)('merges a same-path folder that already had its own item (edited: %s)', async (edited) => {
+    const sourceA = { ...SOURCE_A, path: tmpA }
+    const sourceB = { ...SOURCE_B, path: tmpB }
+    await fs.mkdir(path.join(tmpB, 'Show', 'Season 1'), { recursive: true })
+    await fs.writeFile(path.join(tmpB, 'Show', 'Season 1', 'Show.S01E01.mkv'), 'one')
+    await scanDirectory(sourceB, tmpB)
+    const older = itemIdForLocation(sourceB.id, 'Show')!
+    ctx.db.prepare('UPDATE media_items SET created_at = created_at - 60000 WHERE id = ?').run(older)
+
+    await fs.mkdir(path.join(tmpA, 'Show', 'Season 2'), { recursive: true })
+    await fs.writeFile(path.join(tmpA, 'Show', 'Season 2', 'Show.S02E01.mkv'), 'two')
+    await scanDirectory(sourceA, tmpA)
+    const newer = itemIdForLocation(sourceA.id, 'Show')!
+    if (edited === 'higher') upsertMetadata(newer, { title: 'Custom', lockedFields: ['title'] })
+    await scanDirectory(sourceB, tmpB, { higherPriorityPaths: getNonEmptyFolderPathsInSource(sourceA.id), shadowMinDepth: 1 })
+
+    const [kept, merged] = edited === 'higher' ? [newer, older] : [older, newer]
+    expect(itemIdForLocation(sourceA.id, 'Show')).toBe(kept)
+    expect(itemIdForLocation(sourceB.id, 'Show')).toBe(kept)
+    expect(repositoryService.getItemById(merged)).toBeNull()
+    expect(['Show/Season 1', 'Show/Season 2'].map((season) =>
+      repositoryService.getItemById(itemIdForLocation(season.endsWith('1') ? sourceB.id : sourceA.id, season)!)?.parentId))
+      .toEqual([kept, kept])
+  })
+
   it('prefers a populated lower-priority folder over an empty high-priority folder', async () => {
     await fs.mkdir(path.join(tmpA, 'Movies'))
 

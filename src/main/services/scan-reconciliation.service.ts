@@ -14,6 +14,8 @@ export interface DiscoveredLocation {
   ignored: boolean
   contentFingerprint?: string
   shadow?: { itemId: string; locationId: string }
+  /** A separate item for this folder that merges into the shadow's item. */
+  mergedItemId?: string
   emptyFolderItemId?: string
 }
 
@@ -208,6 +210,9 @@ export function applyReconciliationPlan(
   runTransaction(() => {
     retryLookupForRenamed(plan.flatMap(({ entry, itemId, match }) =>
       match && match.rule !== 'exact-location' ? [{ id: itemId, name: entry.name }] : []))
+    for (const { entry, itemId } of plan) {
+      if (entry.mergedItemId) locations.mergeItemInto(entry.mergedItemId, itemId)
+    }
     for (const { entry, match } of plan) {
       if (match?.moveLocationId) {
         locations.moveLocationPath(match.moveLocationId, entry.relativePath)
@@ -234,6 +239,7 @@ export function applyReconciliationPlan(
   })
 
   for (const { entry, itemId, match } of plan) {
+    if (entry.mergedItemId) diagnose(`Merged ${entry.mergedItemId} into ${itemId} at ${sourceId}/${entry.relativePath}`)
     if (match && match.rule !== 'exact-location') {
       diagnose(`Reconciled ${sourceId}/${entry.relativePath} as ${itemId} (${match.rule})`)
     }

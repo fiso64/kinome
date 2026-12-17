@@ -3,7 +3,7 @@
  * Owns durable media_items and physical media_locations rows for scanned files and folders.
  */
 import { EFFECTIVE_METADATA } from '../item-metadata.sql'
-import { FLAG_UNRETAINED_MISSING_ITEMS_SQL, ITEM_READ_MODEL, withAccountLocations } from '../media-read-model.sql'
+import { FLAG_UNRETAINED_MISSING_ITEMS_SQL, ITEM_READ_MODEL, userEditedItemIdsSql, withAccountLocations } from '../media-read-model.sql'
 import path from 'path'
 import crypto from 'crypto'
 import { getDb, runTransaction } from '../client'
@@ -568,6 +568,26 @@ export function purgeExpiredMissingItems(missingBefore: number): number {
 export function deleteItem(itemId: string): void {
     const db = getDb()
     db.query('DELETE FROM media_items WHERE id = ?').run(itemId)
+}
+
+/** Of two items found to be one folder, the one to keep: the user-edited one, else the older. */
+export function chooseMergeSurvivor(first: string, second: string): string {
+    const row = getDb().query(`
+        SELECT id FROM media_items WHERE id IN ($first, $second)
+        ORDER BY id IN (${userEditedItemIdsSql('item_id IN ($first, $second)')}) DESC, created_at, id
+        LIMIT 1
+    `).get({ $first: first, $second: second }) as { id: string } | undefined
+    return row?.id ?? first
+}
+
+/** Moves an item's locations and children to another item and removes it. */
+export function mergeItemInto(mergedId: string, survivorId: string): void {
+    const db = getDb()
+    runTransaction(() => {
+        db.query('UPDATE media_locations SET item_id = ? WHERE item_id = ?').run(survivorId, mergedId)
+        db.query('UPDATE media_items SET parent_item_id = ? WHERE parent_item_id = ?').run(survivorId, mergedId)
+        db.query('DELETE FROM media_items WHERE id = ?').run(mergedId)
+    })
 }
 
 export function getItemIdBySourcePath(sourceId: string, relativePath: string): string | null {

@@ -136,20 +136,28 @@ export function withAccountLocations(query: string, accountParameter: string, ex
 }
 
 /**
- * Missing items nobody customized are hidden right away and removed after a
- * grace period. An item is kept and shown as missing while it or a descendant
- * carries user-authored state: locked fields other than the identity a match
- * locks, shared tags, or personal tags. Watched state alone does not keep it.
+ * Items carrying user-authored state: locked fields other than the identity a
+ * match locks, shared tags, or personal tags. Watched state alone does not count.
+ * `itemCondition` narrows each source table by its item_id column.
  */
-export const FLAG_UNRETAINED_MISSING_ITEMS_SQL = `
-WITH RECURSIVE retained(id) AS (
-  SELECT m.item_id FROM media_item_metadata m
-  WHERE json_valid(m.locked_fields_json) AND EXISTS (
-    SELECT 1 FROM json_each(m.locked_fields_json)
+export function userEditedItemIdsSql(itemCondition = 'TRUE'): string {
+  return `
+  SELECT item_id AS id FROM media_item_metadata
+  WHERE ${itemCondition} AND json_valid(locked_fields_json) AND EXISTS (
+    SELECT 1 FROM json_each(locked_fields_json)
     WHERE value NOT IN ('tmdbId', 'mediaType', 'seasonNumber', 'episodeNumber')
   )
-  UNION SELECT item_id FROM item_tags
-  UNION SELECT item_id FROM account_item_tags
+  UNION SELECT item_id FROM item_tags WHERE ${itemCondition}
+  UNION SELECT item_id FROM account_item_tags WHERE ${itemCondition}`
+}
+
+/**
+ * Missing items nobody customized are hidden right away and removed after a
+ * grace period. An item is kept and shown as missing while it or a descendant
+ * is user-edited.
+ */
+export const FLAG_UNRETAINED_MISSING_ITEMS_SQL = `
+WITH RECURSIVE retained(id) AS (${userEditedItemIdsSql()}
   UNION SELECT item.parent_item_id FROM media_items item JOIN retained ON item.id = retained.id
   WHERE item.parent_item_id IS NOT NULL
 )

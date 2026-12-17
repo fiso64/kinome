@@ -163,9 +163,15 @@ async function syncDiskToDatabase(
           ? itemsRepo.findPresentLocationByRelativePath(relativePath, source.id) ?? undefined
           : undefined
       const exact = previousByPath.get(relativePath)
-      const shadow = shadowCandidate && (!exact || exact.id === shadowCandidate.itemId)
-        ? shadowCandidate
-        : undefined
+      let shadow = shadowCandidate
+      let mergedItemId: string | undefined
+      if (shadowCandidate && exact && exact.id !== shadowCandidate.itemId) {
+        // This source already had the folder as its own item. The two merge,
+        // keeping the user-edited or older item.
+        const survivor = itemsRepo.chooseMergeSurvivor(exact.id, shadowCandidate.itemId)
+        mergedItemId = survivor === exact.id ? shadowCandidate.itemId : exact.id
+        shadow = { ...shadowCandidate, itemId: survivor }
+      }
       let emptyFolderItemId: string | undefined
       if (!exact && foldersFromShadowedShows.has(relativePath)) {
         const matchingFolders = new Set<string>()
@@ -183,6 +189,7 @@ async function syncDiskToDatabase(
         stats,
         ignored: false,
         shadow,
+        mergedItemId,
         emptyFolderItemId,
       }
       remember(entry)
