@@ -41,11 +41,11 @@ const tmdbProjection = `
     CASE WHEN e.tmdb_display_json IS NOT NULL THEN
       json_patch(e.tmdb_display_json, json_object(
         ${TMDB_SCALAR_FIELDS.map((field) => `'${field}', e.${tmdbColumn(field)}`).join(',\n        ')},
-        ${TMDB_LIST_FIELDS.map((field) => `'${field}', (
+        ${TMDB_LIST_FIELDS.map((field) => `'${field}', json((
           SELECT json_group_array(value)
           FROM tmdb_entity_values
           WHERE entity_id = e.id AND field = '${field}'
-        )`).join(',\n        ')}
+        ))`).join(',\n        ')}
       ))
     END AS tmdb_metadata_json`
 

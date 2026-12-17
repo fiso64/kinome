@@ -31,6 +31,7 @@ import { migration as itemGenres } from './migrations/0029_item_genres'
 import { migration as personalTags } from './migrations/0030_personal_tags'
 import { migration as genreEntityIndex } from './migrations/0031_genre_entity_index'
 import { migration as pendingRemoval } from './migrations/0032_pending_removal'
+import { migration as tmdbListProjection } from './migrations/0033_tmdb_list_projection'
 import type { Migration } from './migrations/types'
 
 export function getUserVersion(db: Database): number {
@@ -74,7 +75,8 @@ const MIGRATIONS: Migration[] = [
   itemGenres,
   personalTags,
   genreEntityIndex,
-  pendingRemoval
+  pendingRemoval,
+  tmdbListProjection
 ]
 
 export const DATABASE_MIGRATIONS = [...MIGRATIONS].sort((a, b) => a.version - b.version)
