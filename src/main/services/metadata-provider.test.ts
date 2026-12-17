@@ -39,13 +39,25 @@ describe('automatic TMDB matching', () => {
     expect(search).toHaveBeenCalledTimes(1)
   })
 
-  it.each([
-    [film(1, 2011)],
-    [film(1, 1982, 'The Other Thing')]
-  ].map((results) => [results] as const))('leaves a mismatched result unresolved (%j)', async (results) => {
-    search = spyOn(tmdb, 'search').mockResolvedValue(results)
+  it('leaves a top result from another year unresolved', async () => {
+    search = spyOn(tmdb, 'search').mockResolvedValue([film(1, 2011, 'The Other Thing')])
     expect(await createTmdbProvider('test').match('The Thing', 'movie', 1982)).toBeNull()
-    expect(search.mock.calls.length).toBeLessThanOrEqual(2)
+    expect(search).toHaveBeenCalledTimes(2)
+  })
+
+  it('falls back to the top result of the same year when no title matches exactly', async () => {
+    search = spyOn(tmdb, 'search').mockResolvedValueOnce([])
+      .mockResolvedValueOnce([film(1, 2011, 'Thing'), film(2, 1982, 'Thing'), film(3, 1982, 'Other')])
+    expect(await createTmdbProvider('test').match('The Thing', 'movie', 1982)).toEqual({ id: 2, type: 'movie' })
+  })
+
+  it('falls back to the top result for an alternative title without a year', async () => {
+    search = spyOn(tmdb, 'search').mockResolvedValue([
+      { id: 2, title: 'Frieren', media_type: 'person' },
+      { id: 1, name: "Frieren: Beyond Journey's End", original_name: '葬送のフリーレン', media_type: 'tv' }
+    ])
+    expect(await createTmdbProvider('test').match('Sousou no Frieren', 'multi')).toEqual({ id: 1, type: 'tv' })
+    expect(search).toHaveBeenCalledTimes(1)
   })
 
   it('ranks mixed results by type, original title, and year in a single response', async () => {

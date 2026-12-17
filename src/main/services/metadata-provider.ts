@@ -42,13 +42,14 @@ interface SearchResult {
   first_air_date?: string
 }
 
-function exactTitleMatches(results: SearchResult[], query: string, type: ProviderMediaType | 'multi') {
-  const title = comparableTitle(query)
+/** Movie and show results in TMDB order; with a title, only those that match it exactly. */
+function titleMatches(results: SearchResult[], type: ProviderMediaType | 'multi', query?: string) {
+  const title = query === undefined ? undefined : comparableTitle(query)
   const matches: (ProviderMatch & { year: number })[] = []
   for (const result of results) {
     const resultType = type === 'multi' ? result.media_type : type
     if (resultType !== 'movie' && resultType !== 'tv') continue
-    if (![result.title, result.original_title, result.name, result.original_name]
+    if (title !== undefined && ![result.title, result.original_title, result.name, result.original_name]
       .some((name) => name && comparableTitle(name) === title)) continue
     const year = Number((resultType === 'movie' ? result.release_date : result.first_air_date)?.slice(0, 4))
     matches.push({ id: result.id, type: resultType, year })
@@ -73,23 +74,31 @@ export function createTmdbProvider(apiKey: string): MetadataProvider {
 
   const pendingMatches = new Map<string, Promise<ProviderMatch | null>>()
 
+  // Exact titles first, so a popular remake or namesake cannot win. Failing that, take
+  // TMDB's top result, which also searches alternative titles (e.g. romaji anime names),
+  // provided its year agrees with the query's.
   async function matchTitle(query: string, type: ProviderMediaType | 'multi', year?: number, alternate?: TitleQuery) {
     const initial = await tmdb.search(query, type, apiKey, { year: year?.toString() })
-    const candidates = exactTitleMatches(initial, query, type)
+    const candidates = titleMatches(initial, type, query)
     if (year === undefined) {
-      if (candidates.length || !alternate) return toProviderMatch(candidates[0])
-      const results = await tmdb.search(alternate.title, type, apiKey)
-      const alternatives = exactTitleMatches(results, alternate.title, type)
-      const exact = alternatives.find((candidate) => candidate.year === alternate.year)
-      return toProviderMatch(exact ?? alternatives.find((candidate) =>
-        alternate.year !== undefined && Math.abs(candidate.year - alternate.year) === 1))
+      if (candidates.length) return toProviderMatch(candidates[0])
+      if (alternate) {
+        const alternatives = titleMatches(await tmdb.search(alternate.title, type, apiKey), type, alternate.title)
+        const match = alternatives.find((candidate) => candidate.year === alternate.year) ??
+          alternatives.find((candidate) => alternate.year !== undefined && Math.abs(candidate.year - alternate.year) === 1)
+        if (match) return toProviderMatch(match)
+      }
+      return toProviderMatch(titleMatches(initial, type)[0])
     }
     const exact = candidates.find((candidate) => candidate.year === year)
     if (exact) return toProviderMatch(exact)
-    const expanded = type === 'multi' ? candidates
-      : [...candidates, ...exactTitleMatches(await tmdb.search(query, type, apiKey), query, type)]
-    const expandedExact = expanded.find((candidate) => candidate.year === year)
-    return toProviderMatch(expandedExact ?? expanded.find((candidate) => Math.abs(candidate.year - year) === 1))
+    // A multi search ignores the year, so its initial results are already unfiltered.
+    const unfiltered = type === 'multi' ? [] : await tmdb.search(query, type, apiKey)
+    const expanded = [...candidates, ...titleMatches(unfiltered, type, query)]
+    const titled = expanded.find((candidate) => candidate.year === year) ??
+      expanded.find((candidate) => Math.abs(candidate.year - year) === 1)
+    return toProviderMatch(titled ?? [...titleMatches(initial, type), ...titleMatches(unfiltered, type)]
+      .find((candidate) => candidate.year === year))
   }
 
   return {
