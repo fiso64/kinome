@@ -13,7 +13,10 @@ import { find, getDiscoveryItemsForPhase2, getItemById } from './repository.serv
 import { applyTvShowData } from './metadata-processing.service'
 import { updateIfChangedAndBroadcast } from './item-update.service'
 import { buildSortOrder } from './navigation.service'
+import { getFolderWatchedState, markAsUnwatched, markAsWatched } from './library.service'
+import { createUserVirtualFolder } from './virtualFolders.service'
 import * as retriever from './retriever.service'
+import { bulkSetWatched, fetchUserState, refreshNextUpEpisodes } from '../database/repositories/user.repo'
 import type { MediaFolder, MediaFile, Settings } from '@shared/types'
 
 let ctx: ServiceTestContext
@@ -472,6 +475,70 @@ describe('TV release structure', () => {
         } finally {
             for (const mock of mocks) mock.mockRestore()
         }
+    })
+
+    it('marks virtual seasons and user virtual folders watched through the episodes they cover', async () => {
+        ctx.seedEntities([{ id: 'e-flat', tmdbId: 12, mediaType: 'tv' }, { id: 'e-other', tmdbId: 13, mediaType: 'tv' }])
+        ctx.seedItems([
+            { id: 'lists', type: 'folder', name: 'Lists' },
+            { id: 'flat', type: 'folder', entityId: 'e-flat', name: 'Flat' },
+            ...['S01E01', 'S01E02', 'S02E01'].map((code) => ({ id: `flat-${code}`, parentId: 'flat', name: `Flat.${code}.mkv` })),
+            { id: 'other', type: 'folder', entityId: 'e-other', name: 'Other' },
+            { id: 'other-s1', parentId: 'other', type: 'folder', name: 'Season 1' },
+            ...['S01E01', 'S01E02'].map((code) => ({ id: `other-${code}`, parentId: 'other-s1', name: `Other.${code}.mkv` }))
+        ])
+        for (const id of ['flat', 'other']) await syncTvShowStructure(getItemById(id) as MediaFolder)
+        const seasonOne = find({ where: { parentId: 'flat' } }).find((child) => child.isVirtual && child.seasonNumber === 1)!
+        const watched = () => ['flat-S01E01', 'flat-S01E02', 'flat-S02E01', 'other-S01E01', 'other-S01E02']
+            .map((id) => Boolean(fetchUserState(id, 'user')?.watched))
+        const nextUp = () => ['flat', 'other'].map((id) => fetchUserState(id, 'user')?.next_up_episode_id ?? null)
+        const log = spyOn(console, 'log').mockImplementation(() => {})
+        try {
+            await markAsWatched(seasonOne.id, 'user')
+            expect(watched()).toEqual([true, true, false, false, false])
+            expect(await getFolderWatchedState(seasonOne.id, 'user')).toBe('fully')
+            expect(await getFolderWatchedState('flat', 'user')).toBe('partially')
+            expect(nextUp()).toEqual(['flat-S02E01', null])
+
+            // A user virtual folder spans shows; each show's Next Up follows.
+            const pilots = createUserVirtualFolder('lists', 'Pilots', {
+                conditions: [{ field: 'mediaType', op: 'eq', value: 'episode' }, { field: 'episodeNumber', op: 'eq', value: 1 }]
+            })
+            await markAsWatched(pilots, 'user')
+            expect(watched()).toEqual([true, true, true, true, false])
+            expect(nextUp()).toEqual([null, 'other-S01E02'])
+
+            await markAsUnwatched(seasonOne.id, 'user')
+            expect(watched()).toEqual([false, false, true, true, false])
+            expect(await getFolderWatchedState(seasonOne.id, 'user')).toBe('unwatched')
+        } finally {
+            log.mockRestore()
+        }
+    })
+
+    it('points Next Up at episodes a scan adds after the latest watched one', async () => {
+        ctx.seedEntities([{ id: 'e-show', tmdbId: 12, mediaType: 'tv' }])
+        ctx.seedItems([
+            { id: 'show', type: 'folder', entityId: 'e-show', name: 'Show' },
+            { id: 's1', parentId: 'show', type: 'folder', name: 'Season 1' },
+            { id: 's1e1', parentId: 's1', name: 'Show.S01E01.mkv' },
+            { id: 's1e2', parentId: 's1', name: 'Show.S01E02.mkv' }
+        ])
+        await syncTvShowStructure(getItemById('show') as MediaFolder)
+        bulkSetWatched(['s1e1', 's1e2'], 'finished', true, 1)
+        bulkSetWatched(['s1e1'], 'midway', true, 1)
+        expect(refreshNextUpEpisodes()).toBe(2)
+        expect(fetchUserState('show', 'finished')?.next_up_episode_id ?? null).toBeNull()
+
+        ctx.seedItems([
+            { id: 's2', parentId: 'show', type: 'folder', name: 'Season 2' },
+            { id: 's2e1', parentId: 's2', name: 'Show.S02E01.mkv' }
+        ])
+        await syncTvShowStructure(getItemById('show') as MediaFolder)
+        expect(refreshNextUpEpisodes()).toBe(1)
+        expect(['finished', 'midway', 'unwatched'].map((user) => fetchUserState('show', user)?.next_up_episode_id ?? null))
+            .toEqual(['s2e1', 's1e2', null])
+        expect(refreshNextUpEpisodes()).toBe(0)
     })
 
     it('numbers dash-numbered files in a season folder up to the season size, when known', async () => {

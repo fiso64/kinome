@@ -257,6 +257,19 @@ export const DESCENDANT_IDS_SQL = `
     )
 `
 
+/** IDs of the files among the given items and everything under them. */
+export function fetchFileIdsUnder(rootIds: string[]): string[] {
+    if (!rootIds.length) return []
+    return (getDb().query(`
+        WITH RECURSIVE tree(id) AS (
+            SELECT value FROM json_each(?)
+            UNION
+            SELECT i.id FROM tree t JOIN media_items i ON i.parent_item_id = t.id
+        )
+        SELECT i.id FROM tree t JOIN media_items i ON i.id = t.id WHERE i.physical_kind = 'file'
+    `).all(JSON.stringify(rootIds)) as { id: string }[]).map(({ id }) => id)
+}
+
 /**
  * Fetches all descendants as a flat list of raw rows.
  */

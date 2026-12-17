@@ -483,11 +483,18 @@ export async function getItemChildren(
 
 // --- Watched State ---
 
+/** What marking an item changes: a folder's descendants, or a virtual folder's covered files. */
+function watchedDescendants(item: LibraryItem, userId: string): LibraryItem[] {
+  if (item.type === 'file') return []
+  if (!item.isVirtual) return repositoryService.getAllDescendantsAsList(item as MediaFolder)
+  return repositoryService.getItemsByIds(virtualFoldersService.getCoveredFileIds(item, userId))
+}
+
 export async function markAsUnwatched(itemId: string, userId: string): Promise<void> {
   const item = repositoryService.getItemById(itemId)
   if (!item) return
 
-  const descendants = item.type === 'file' ? [] : repositoryService.getAllDescendantsAsList(item as MediaFolder)
+  const descendants = watchedDescendants(item, userId)
   const itemsToUpdate = [item, ...descendants]
   userRepo.overlayUserState(itemsToUpdate, userId)
 
@@ -525,6 +532,10 @@ export async function markAsUnwatched(itemId: string, userId: string): Promise<v
   // Show-level items: folders with changed dismissal state + nextUp recalculation result.
   const showLevelItems: LibraryItem[] = [...folderItemsWithStateChange]
 
+  if (!parent && fileItems.some((file) => file.mediaType === 'episode')) {
+    // Episodes of several shows, as in a user virtual folder.
+    userRepo.refreshNextUpEpisodes(userId)
+  }
   if (parent) {
     const showWithNextUp = await recalculateNextUpForShow(parent.id, userId, itemsToUpdate)
     if (showWithNextUp) {
@@ -667,8 +678,7 @@ export async function markAsWatched(itemId: string, userId: string): Promise<voi
   const item = repositoryService.getItemById(itemId)
   if (!item) return
 
-  // Files (episodes, movies) have no children — skip the recursive query entirely.
-  const descendants = item.type === 'file' ? [] : repositoryService.getAllDescendantsAsList(item as MediaFolder)
+  const descendants = watchedDescendants(item, userId)
   const itemsToUpdate = [item, ...descendants]
   userRepo.overlayUserState(itemsToUpdate, userId)
 
@@ -708,6 +718,10 @@ export async function markAsWatched(itemId: string, userId: string): Promise<voi
   // These are few (≤2) and go through _updateItem individually.
   const showLevelItems: LibraryItem[] = []
 
+  if (!parent && fileItems.some((file) => file.mediaType === 'episode')) {
+    // Episodes of several shows, as in a user virtual folder.
+    userRepo.refreshNextUpEpisodes(userId)
+  }
   if (parent) {
     if (parent.mediaType !== 'tv') {
       throw new Error(
@@ -1251,11 +1265,9 @@ export const getFolderWatchedState = async (
 ): Promise<'fully' | 'partially' | 'unwatched' | 'none'> => {
   const folder = repositoryService.getItemById(folderId)
   if (!folder || folder.type !== 'folder') return 'none'
-  const descendants = repositoryService.getAllDescendantsAsList(folder as MediaFolder)
-  const files = descendants.filter((d) => d.type === 'file')
+  const files = virtualFoldersService.getCoveredFileIds(folder, userId)
   if (files.length === 0) return 'none'
-  userRepo.overlayUserState(files, userId)
-  const watchedCount = files.filter((f) => f.watched).length
+  const watchedCount = userRepo.countWatched(files, userId)
   if (watchedCount === files.length) return 'fully'
   if (watchedCount > 0) return 'partially'
   return 'unwatched'

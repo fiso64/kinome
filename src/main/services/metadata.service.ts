@@ -14,6 +14,7 @@ import { comparableTitle, isExtraVideoName, parseTitle, type TitleQuery } from '
 import { parseEpisodeName } from '../utils/tv-parser'
 import { isSupportedVideoFile } from '@shared/local-media'
 import { updateIfChangedAndBroadcast, broadcastModifiedItems } from './item-update.service'
+import * as userRepo from '../database/repositories/user.repo'
 import * as metadataRepo from '../database/repositories/metadata.repo'
 import { syncAllGroupings, syncVirtualSeasonFolders } from './grouping.service'
 import { getTransport } from '../transport.registry'
@@ -157,6 +158,8 @@ export async function publishLibraryMetadata(syncGroupings: boolean) {
     const settings = await settingsService.readSettings()
     log('[Maintenance] Syncing virtual tags via SQL...')
     virtualTagsService.applyVirtualTags(settings.virtualTags)
+    const nextUpChanges = userRepo.refreshNextUpEpisodes()
+    if (nextUpChanges) log(`[Maintenance] Updated Next Up for ${nextUpChanges} watched shows.`)
     if (syncGroupings) syncAllGroupings()
 
     log('[Maintenance] Notifying UI to refresh.')

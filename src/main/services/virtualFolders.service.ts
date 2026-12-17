@@ -2,6 +2,7 @@
  * Owns Virtual Folder domain logic and manual operations.
  *   - resolveEffectiveFilter — recursively inherits parent filters for scope:parent
  *   - getVirtualChildren     — read-side entry point for resolving virtual folder contents
+ *   - getCoveredFileIds      — the files any item covers, for watched state
  *   - createUserVirtualFolder — creates a user-defined virtual folder
  *   - deleteVirtualFolder    — deletes a user-defined virtual folder
  */
@@ -9,6 +10,7 @@ import crypto from 'crypto'
 import {
   insertVirtualItem,
   deleteItem,
+  fetchFileIdsUnder,
 } from '../database/repositories/filesystem.repo'
 import {
   LibraryItem,
@@ -123,6 +125,43 @@ export async function getVirtualChildren(
     includeIgnored: options.includeIgnored,
     userId: options.userId
   })
+}
+
+/**
+ * IDs of the files an item covers for watched state: a file itself, the files under
+ * a folder, and for a virtual folder the files it matches, under the folders it
+ * matches, and in its virtual subfolders. Folders it matches count with their
+ * physical contents, as when they are marked directly.
+ */
+export function getCoveredFileIds(item: LibraryItem, userId: string, visited = new Set<string>()): string[] {
+  if (item.type === 'file') return [item.id]
+  if (!item.isVirtual) return fetchFileIdsUnder([item.id])
+  if (visited.has(item.id)) return []
+  visited.add(item.id)
+
+  const matches = item.filter ? filterCondition(item.filter) : undefined
+  const children = `(i.parent_id = ? AND i.is_virtual = 1)`
+  const covered = find({
+    compiledConditions: {
+      sql: matches ? `(${matches.sql} OR ${children})` : children,
+      params: [...(matches?.params ?? []), item.id],
+      tables: matches?.tables ?? new Set()
+    },
+    fields: ['id', 'type', 'isVirtual'],
+    userId
+  })
+  const files = new Set<string>()
+  const folders: string[] = []
+  for (const match of covered) {
+    if (match.type === 'file') files.add(match.id)
+    else if (!match.isVirtual) folders.push(match.id)
+    else {
+      const folder = getItemById(match.id)
+      if (folder) for (const id of getCoveredFileIds(folder, userId, visited)) files.add(id)
+    }
+  }
+  for (const id of fetchFileIdsUnder(folders)) files.add(id)
+  return [...files]
 }
 
 // --- Write operations ---

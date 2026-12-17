@@ -288,6 +288,18 @@ export function getAllDescendantsAsList(node: MediaFolder): LibraryItem[] {
   return rows.map(mapRowToLibraryItem)
 }
 
+/** Items by ID in one query, with the account's watched state when given. */
+export function getItemsByIds(ids: string[], userId?: string, fields?: string[]): LibraryItem[] {
+  if (!ids.length) return []
+  return find({
+    compiledConditions: { sql: 'i.id IN (SELECT value FROM json_each(?))', params: [JSON.stringify(ids)], tables: new Set() },
+    fields,
+    includeHidden: true,
+    includeIgnored: true,
+    userId
+  })
+}
+
 export function getEpisodeProgressForShow(showId: string, userId: string): import('../utils/continue-watching').EpisodeInfo[] {
   return itemsRepo.fetchEpisodeProgressForShow(showId, userId) as import('../utils/continue-watching').EpisodeInfo[]
 }
